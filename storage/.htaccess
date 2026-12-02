@@ -1,0 +1,3 @@
+# Logs and caches: never served over the web.
+Options -Indexes
+Require all denied

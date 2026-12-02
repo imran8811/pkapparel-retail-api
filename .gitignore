@@ -1,0 +1,8 @@
+/vendor/
+/.env
+/storage/logs/*
+/storage/cache/*
+!/storage/**/.gitkeep
+.phpunit.result.cache
+/public/uploads/*
+!/public/uploads/.htaccess
