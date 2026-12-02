@@ -64,7 +64,7 @@ final class ValidatorTest extends TestCase
     public function testUrlAndPhoneAndRegexRules(): void
     {
         self::assertFalse(Validator::make(['u' => 'ftp://x.com'], ['u' => 'url'])->passes());
-        self::assertTrue(Validator::make(['u' => 'https://retail.pkapparel.com'], ['u' => 'url'])->passes());
+        self::assertTrue(Validator::make(['u' => 'https://www.retail.pkapparel.com'], ['u' => 'url'])->passes());
         self::assertTrue(Validator::make(['p' => '+92 310 4489288'], ['p' => 'phone'])->passes());
         self::assertFalse(Validator::make(['p' => 'call me'], ['p' => 'phone'])->passes());
         self::assertTrue(Validator::make(['s' => 'PK-1058'], ['s' => ['regex:/^PK-\d{4}$/']])->passes());

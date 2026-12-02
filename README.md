@@ -1,6 +1,6 @@
 # PK Apparel retail API
 
-The REST API behind the PK Apparel retail shop (retail.pkapparel.com), served at `retail-api.pkapparel.com`: plain PHP 8.2+ (no framework) on MySQL.
+The REST API behind the PK Apparel retail shop (www.retail.pkapparel.com), served at `retail-api.pkapparel.com`: plain PHP 8.2+ (no framework) on MySQL.
 It is a project of its own, with its own database. It shares nothing with the wholesale website or its API.
 
 **Only the retail website talks to it.** The Next.js website (the `pkapparel-retail` repository) calls it from its server.

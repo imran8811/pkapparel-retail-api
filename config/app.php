@@ -18,7 +18,7 @@ return [
 
     // The retail website, for links in emails.
     'web' => [
-        'url' => Env::get('WEB_URL', 'https://retail.pkapparel.com'),
+        'url' => Env::get('WEB_URL', 'https://www.retail.pkapparel.com'),
     ],
 
     'db' => [
