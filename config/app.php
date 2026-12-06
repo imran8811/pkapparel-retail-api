@@ -37,8 +37,8 @@ return [
         'username' => Env::get('MAIL_USERNAME', ''),
         'password' => Env::get('MAIL_PASSWORD', ''),
         'encryption' => Env::get('MAIL_ENCRYPTION', 'ssl'),
-        // The shop's emails come from order@pkapparel.com (owner decision 2026-12-02).
-        'from_address' => Env::get('MAIL_FROM_ADDRESS', 'order@pkapparel.com'),
+        // The shop's emails come from its own mailbox, retail@pkapparel.com (owner decision 2026-12-06).
+        'from_address' => Env::get('MAIL_FROM_ADDRESS', 'retail@pkapparel.com'),
         'from_name' => Env::get('MAIL_FROM_NAME', 'PK Apparel'),
     ],
 
