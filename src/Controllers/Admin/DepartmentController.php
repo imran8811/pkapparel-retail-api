@@ -6,14 +6,16 @@ namespace App\Controllers\Admin;
 
 use App\Core\ValidationException;
 use App\Models\Department;
+use App\Models\ProductTypes;
 
 /**
- * /v1/admin/departments: Men, Women… A department's page is /{slug}. Its name in titles (`possessive`, "Men's") is
- * made from the name unless staff type one ("Kids'" for Kids).
+ * /v1/admin/departments: Men, Women, Boys… A department's page is /{slug}. Its name in titles (`possessive`, "Men's")
+ * is made from the name unless staff type one ("Kids'" for Kids). `size_system` gives its products sizes of their own
+ * (Boys: length); left out of a request, it stays as it is.
  */
 final class DepartmentController extends SectionController
 {
-    public function __construct(Department $departments)
+    public function __construct(private readonly Department $departments)
     {
         parent::__construct($departments);
     }
@@ -30,12 +32,31 @@ final class DepartmentController extends SectionController
 
     protected function rules(): array
     {
-        return ['possessive' => 'nullable|string|max:' . Department::NAME_MAX];
+        return [
+            'possessive' => 'nullable|string|max:' . Department::NAME_MAX,
+            'size_system' => 'nullable|in:' . implode(',', ProductTypes::departmentSystems()),
+        ];
     }
 
     protected function prepare(array $data, ?array $before): array
     {
         $data['possessive'] = ($data['possessive'] ?? null) ?: Department::possessive($data['name']);
+        $old = $before['size_system'] ?? null;
+        if ($before !== null && $old !== null && array_key_exists('size_system', $data) && $data['size_system'] !== $old) {
+            $products = $this->departments->productsRelyingOn($before['id'], $old);
+            if ($products > 0) {
+                throw new ValidationException(['size_system' => sprintf(
+                    '%d product%s of %s use%s %s sizes, which %s category does not have. Change %s sizes first.',
+                    $products,
+                    $products === 1 ? '' : 's',
+                    $before['name'],
+                    $products === 1 ? 's' : '',
+                    $old,
+                    $products === 1 ? 'its' : 'their',
+                    $products === 1 ? 'its' : 'their',
+                )]);
+            }
+        }
 
         return $data;
     }

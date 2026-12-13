@@ -13,11 +13,13 @@ final class ProductTypes
 {
     /**
      * How a product's sizes are named. "other" is the product's own list, in the order typed (e.g. US 0–16 or "One size").
-     * Waist sizes are inches, every size from 24 to 48 (odd sizes such as 33 are common for jeans).
+     * Waist sizes are inches, every size from 24 to 48 (odd sizes such as 33 are common for jeans). Length sizes are the
+     * garment's length in inches, 14, 16 … 38: boys' sizes (owner, 2026-12-13), given by their department.
      */
     public const SIZE_SYSTEMS = [
         'waist' => 'Waist (inches)',
         'letter' => 'Letter sizes',
+        'length' => 'Length (inches)',
         'other' => 'Other',
     ];
 
@@ -29,6 +31,10 @@ final class ProductTypes
     private const WAIST_MIN = 24;
 
     private const WAIST_MAX = 48;
+
+    private const LENGTH_MIN = 14;
+
+    private const LENGTH_MAX = 38;
 
     /** Specs stored in their own column of `products`; the others go in `products.attributes`. */
     public const COLUMNS = ['fit', 'fabric', 'composition', 'fabric_weight', 'stretch', 'wash', 'closure'];
@@ -232,12 +238,32 @@ final class ProductTypes
         return self::KINDS[$kind]['sizes'] ?? ['other'];
     }
 
+    /**
+     * The size systems a product may use, the usual one first: its department's own (e.g. length sizes for boys), then
+     * those of its category's kind.
+     *
+     * @return list<string>
+     */
+    public static function systemsFor(string $kind, ?string $departmentSystem): array
+    {
+        $systems = self::sizeSystems($kind);
+
+        return $departmentSystem === null ? $systems : array_values(array_unique([$departmentSystem, ...$systems]));
+    }
+
+    /** @return list<string> The systems a department can give its products: those with a fixed list of sizes. */
+    public static function departmentSystems(): array
+    {
+        return array_values(array_filter(array_keys(self::SIZE_SYSTEMS), static fn (string $system): bool => self::sizesOf($system) !== null));
+    }
+
     /** @return list<string>|null Every size of a system, in size order; null for "other" (any text). */
     public static function sizesOf(string $system): ?array
     {
         return match ($system) {
             'waist' => array_map('strval', range(self::WAIST_MIN, self::WAIST_MAX)),
             'letter' => self::LETTER_SIZES,
+            'length' => array_map('strval', range(self::LENGTH_MIN, self::LENGTH_MAX, 2)),
             default => null,
         };
     }

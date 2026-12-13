@@ -8,7 +8,6 @@ use App\Core\Database;
 use App\Core\HttpException;
 use App\Core\Request;
 use App\Core\Response;
-use App\Core\Text;
 use App\Core\ValidationException;
 use App\Core\Validator;
 use App\Models\Product;
@@ -113,22 +112,11 @@ final class ProductColorController extends AdminController
     {
         $input = $request->all();
         $data = Validator::make($input, ProductColor::RULES)->validate();
-        $data['slug'] = $this->uniqueSlug($productId, $data['name'], $colorId);
+        $data['slug'] = $this->colors->uniqueSlug($productId, $data['name'], $colorId);
         $data['hex'] = isset($data['hex']) ? strtolower($data['hex']) : null;
         $data['is_active'] ??= true;
         $photos = array_key_exists('images', $input) ? $this->images->photos($input['images'], ProductColor::MAX_PHOTOS) : null;
 
         return [$data, $photos];
-    }
-
-    private function uniqueSlug(int $productId, string $name, ?int $colorId): string
-    {
-        $base = Text::slug($name, 70) ?: 'colour';
-        $slug = $base;
-        for ($n = 2; $this->colors->slugExists($productId, $slug, $colorId); $n++) {
-            $slug = "{$base}-{$n}";
-        }
-
-        return $slug;
     }
 }

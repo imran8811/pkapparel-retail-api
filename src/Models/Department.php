@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace App\Models;
 
 /**
- * Men, Women… A department's page is /{slug}, so a slug may not be one of the website's own addresses (RESERVED).
- * `possessive` is its name in titles: "Men's" in "Men's jeans pants".
+ * Men, Women, Boys… A department's page is /{slug}, so a slug may not be one of the website's own addresses (RESERVED).
+ * `possessive` is its name in titles: "Men's" in "Men's jeans pants". `size_system`, when set, is the sizes its products
+ * use by default whatever their category (Boys: length sizes); NULL leaves the sizes to the category's kind.
  */
 final class Department extends Section
 {
@@ -21,9 +22,30 @@ final class Department extends Section
 
     protected const TABLE = 'departments';
 
-    protected const FILLABLE = ['slug', 'name', 'possessive', 'sort_order'];
+    protected const FILLABLE = ['slug', 'name', 'possessive', 'size_system', 'sort_order'];
 
     protected const PRODUCT_COLUMN = 'department_id';
+
+    /**
+     * Products of the department that use the given sizes although their category's kind has no such sizes: they rely
+     * on the department's own sizes, so these cannot be taken away while the products have them.
+     */
+    public function productsRelyingOn(int $id, string $system): int
+    {
+        $rows = $this->db->fetchAll(
+            'SELECT c.kind, COUNT(*) AS products FROM products p JOIN categories c ON c.id = p.category_id
+             WHERE p.department_id = ? AND p.size_system = ? GROUP BY c.kind',
+            [$id, $system],
+        );
+        $count = 0;
+        foreach ($rows as $row) {
+            if (!in_array($system, ProductTypes::sizeSystems((string) $row['kind']), true)) {
+                $count += (int) $row['products'];
+            }
+        }
+
+        return $count;
+    }
 
     /** "Men" → "Men's", "Girls" → "Girls'" */
     public static function possessive(string $name): string

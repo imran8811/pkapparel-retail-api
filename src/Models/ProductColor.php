@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Core\Database;
+use App\Core\Text;
 
 /** The colours of a product, each with its photos. The shop shows active colours that have a photo. */
 final class ProductColor
@@ -84,6 +85,18 @@ final class ProductColor
             'SELECT id FROM product_colors WHERE product_id = ? AND slug = ? AND id <> ?',
             [$productId, $slug, $exceptId ?? 0],
         ) !== null;
+    }
+
+    /** "Mid blue" → "mid-blue", or "mid-blue-2" when another colour of the product has it. */
+    public function uniqueSlug(int $productId, string $name, ?int $exceptId = null): string
+    {
+        $base = Text::slug($name, 70) ?: 'colour';
+        $slug = $base;
+        for ($n = 2; $this->slugExists($productId, $slug, $exceptId); $n++) {
+            $slug = "{$base}-{$n}";
+        }
+
+        return $slug;
     }
 
     public function nextSortOrder(int $productId): int

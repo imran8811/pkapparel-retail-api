@@ -18,10 +18,13 @@ use App\Models\ProductColor;
 use App\Models\ProductTypes;
 use App\Models\SizeChart;
 use App\Models\Variant;
+use App\Services\ProductVariations;
+use App\Services\Stock;
 
 /**
- * Products. Colours and their photos are saved by ProductColorController, stock by StockController.
- * A new product starts as a draft; it can be put in the shop once it has a colour with a photo.
+ * Products. The admin's product page sends a product with all its colours, photos and stock, saved together
+ * (ProductVariations); ProductColorController and StockController change one colour at a time.
+ * A product can only be in the shop with a shown colour that has a photo; otherwise it is a draft (or archived).
  * Its web address is made from its name when it is created and then stays, so links keep working after a rename.
  */
 final class ProductController extends AdminController
@@ -35,6 +38,7 @@ final class ProductController extends AdminController
         private readonly SizeChart $charts,
         private readonly Department $departments,
         private readonly Category $categories,
+        private readonly ProductVariations $variations,
         private readonly Database $db,
     ) {
     }
@@ -70,7 +74,7 @@ final class ProductController extends AdminController
     public function catalog(Request $request): Response
     {
         return Response::data(ProductTypes::describe() + [
-            'departments' => array_map(static fn (array $d): array => ['id' => $d['id'], 'slug' => $d['slug'], 'name' => $d['name']], $this->departments->all()),
+            'departments' => array_map(static fn (array $d): array => ['id' => $d['id'], 'slug' => $d['slug'], 'name' => $d['name'], 'size_system' => $d['size_system']], $this->departments->all()),
             'categories' => array_map(static fn (array $c): array => ['id' => $c['id'], 'slug' => $c['slug'], 'name' => $c['name'], 'kind' => $c['kind']], $this->categories->all()),
         ]);
     }
@@ -81,26 +85,43 @@ final class ProductController extends AdminController
         return Response::data($this->present($this->id($request)));
     }
 
-    /** POST /v1/admin/products: a draft, until it has a colour with a photo. */
+    /**
+     * POST /v1/admin/products {…, status?: draft|active, colors?: [{name, hex?, is_active?, images, pieces?: {size: number}}], stock_note?}
+     * A draft unless `status` is "active". The colours' pieces are recorded as received.
+     */
     public function store(Request $request): Response
     {
-        $data = $this->validated($request, null);
-        $data['status'] = 'draft';
+        [$data, $colors, , $note] = $this->validatedWithColors($request, null, []);
         $data['slug'] = $this->uniqueSlug($data['name']);
+        $staffId = $this->staff($request)['id'];
 
-        return Response::data($this->present($this->products->create($data)), [], 201);
+        $id = $this->db->transaction(function () use ($data, $colors, $note, $staffId): int {
+            $id = $this->products->create($data);
+            if ($colors !== null) {
+                $ids = $this->variations->saveColors($id, $colors, []);
+                $this->variants->sync($id, $data['sizes']);
+                $this->variations->saveStock($colors, $ids, 'received', $note, $staffId);
+            }
+            $this->checkShopColor($id, $data['status']);
+
+            return $id;
+        });
+
+        return Response::data($this->present($id), [], 201);
     }
 
-    /** PUT /v1/admin/products/{id} */
+    /**
+     * PUT /v1/admin/products/{id} {…, colors?: [{id?, name, hex?, is_active?, images, pieces?: {size: number}}], stock_reason?, stock_note?}
+     * With `colors`, the list is the product's whole list of colours: see ProductVariations. Without it, the colours stay.
+     */
     public function update(Request $request): Response
     {
         $id = $this->id($request);
         $before = $this->findOrFail($id);
-        $data = $this->validated($request, $before);
+        $existing = $this->colors->forProducts([$id], false)[$id] ?? [];
+        [$data, $colors, $reason, $note] = $this->validatedWithColors($request, $before, $existing);
+        $staffId = $this->staff($request)['id'];
 
-        if ($data['status'] === 'active' && ($this->colors->forProducts([$id], true, 1)[$id] ?? []) === []) {
-            throw new ValidationException(['status' => 'Add a colour with a photo before putting this product in the shop.']);
-        }
         // A size can only go once it has no stock left.
         $left = $this->variants->stockOutside($id, $data['sizes']);
         if ($left !== []) {
@@ -113,10 +134,15 @@ final class ProductController extends AdminController
             )]);
         }
 
-        $this->db->transaction(function () use ($id, $data): void {
+        $this->db->transaction(function () use ($id, $data, $colors, $existing, $reason, $note, $staffId): void {
             $this->products->update($id, $data);
+            $ids = $colors === null ? [] : $this->variations->saveColors($id, $colors, $existing);
             $this->variants->deleteOutside($id, $data['sizes']);
             $this->variants->sync($id, $data['sizes']);
+            if ($colors !== null) {
+                $this->variations->saveStock($colors, $ids, $reason, $note, $staffId);
+            }
+            $this->checkShopColor($id, $data['status']);
         });
 
         return Response::data($this->present($id));
@@ -152,6 +178,14 @@ final class ProductController extends AdminController
         return $product;
     }
 
+    /** A product in the shop needs a shown colour with a photo (checked once its colours are saved). */
+    private function checkShopColor(int $id, string $status): void
+    {
+        if ($status === 'active' && ($this->colors->forProducts([$id], true, 1)[$id] ?? []) === []) {
+            throw new ValidationException(['status' => 'Add a shown colour with a photo before putting this product in the shop.']);
+        }
+    }
+
     /** @return array<string, mixed> */
     private function findOrFail(int $id): array
     {
@@ -168,6 +202,47 @@ final class ProductController extends AdminController
         }
 
         return $slug;
+    }
+
+    /**
+     * The product's fields and, when sent, its colours with their stock, and the reason and note of the stock changes.
+     * Problems with any of them are reported together. A new product's stock is always "received".
+     *
+     * @param array<string, mixed>|null $before null for a new product
+     * @param list<array<string, mixed>> $existing the product's colours now
+     * @return array{0: array<string, mixed>, 1: list<array<string, mixed>>|null, 2: string, 3: ?string}
+     */
+    private function validatedWithColors(Request $request, ?array $before, array $existing): array
+    {
+        $input = $request->all();
+        $errors = [];
+        $data = null;
+        try {
+            $data = $this->validated($request, $before);
+        } catch (ValidationException $e) {
+            $errors = $e->fields;
+        }
+        $stock = Validator::make($input, [
+            'stock_reason' => 'nullable|in:' . implode(',', Stock::REASONS),
+            'stock_note' => 'nullable|string|max:255',
+        ]);
+        if (!$stock->passes()) {
+            $errors += $stock->errors();
+        }
+        $colors = null;
+        if (array_key_exists('colors', $input)) {
+            try {
+                $colors = $this->variations->validate($input['colors'], $existing, $data['sizes'] ?? null);
+            } catch (ValidationException $e) {
+                $errors += $e->fields;
+            }
+        }
+        if ($errors !== [] || $data === null) {
+            throw new ValidationException($errors);
+        }
+        $extra = $stock->validate();
+
+        return [$data, $colors, $before === null ? 'received' : ($extra['stock_reason'] ?? 'received'), $extra['stock_note'] ?? null];
     }
 
     /**
@@ -200,16 +275,19 @@ final class ProductController extends AdminController
         $data['size_chart_id'] ??= null;
         $data['description'] ??= '';
         $data['status'] ??= $before['status'] ?? 'draft';
-
-        if ($this->departments->find($data['department_id']) === null) {
-            throw new ValidationException(['department_id' => 'Choose a department from the list.']);
+        if ($before === null && $data['status'] === 'archived') {
+            throw new ValidationException(['status' => 'A new product is a draft or in the shop.']);
         }
-        // The product's specs and sizes are those of its category's kind.
+
+        $department = $this->departments->find($data['department_id']) ?? throw new ValidationException(['department_id' => 'Choose a department from the list.']);
+        // The product's specs are those of its category's kind; its sizes those of its department (e.g. boys' length
+        // sizes) or of the kind.
         $category = $this->categories->find($data['category_id']) ?? throw new ValidationException(['category_id' => 'Choose a category from the list.']);
         $kind = (string) $category['kind'];
-        $data['size_system'] ??= ProductTypes::sizeSystems($kind)[0];
-        if (!in_array($data['size_system'], ProductTypes::sizeSystems($kind), true)) {
-            throw new ValidationException(['size_system' => sprintf('%s use %s.', $category['name'], implode(' or ', array_map(self::systemName(...), ProductTypes::sizeSystems($kind))))]);
+        $systems = ProductTypes::systemsFor($kind, $department['size_system'] ?? null);
+        $data['size_system'] ??= $systems[0];
+        if (!in_array($data['size_system'], $systems, true)) {
+            throw new ValidationException(['size_system' => sprintf('%s %s use %s.', $department['possessive'], mb_strtolower($category['name']), implode(' or ', array_map(self::systemName(...), $systems)))]);
         }
         if ($data['size_chart_id'] !== null) {
             $chart = $this->charts->find($data['size_chart_id']) ?? throw new ValidationException(['size_chart_id' => 'This size chart does not exist.']);

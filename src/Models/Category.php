@@ -18,10 +18,19 @@ final class Category extends Section
 
     protected const PRODUCT_COLUMN = 'category_id';
 
-    /** @return array<string, int> The category's products per size system, e.g. {"waist": 3}. */
+    /**
+     * The category's products per size system, e.g. {"waist": 3}, leaving out those that use their department's own
+     * sizes (e.g. boys' length sizes), which do not depend on the category's kind.
+     *
+     * @return array<string, int>
+     */
     public function sizeSystemsUsed(int $id): array
     {
-        $rows = $this->db->fetchAll('SELECT size_system, COUNT(*) AS products FROM products WHERE category_id = ? GROUP BY size_system', [$id]);
+        $rows = $this->db->fetchAll(
+            'SELECT p.size_system, COUNT(*) AS products FROM products p JOIN departments d ON d.id = p.department_id
+             WHERE p.category_id = ? AND NOT (p.size_system <=> d.size_system) GROUP BY p.size_system',
+            [$id],
+        );
 
         return array_map('intval', array_column($rows, 'products', 'size_system'));
     }

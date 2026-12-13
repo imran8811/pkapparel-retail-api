@@ -80,6 +80,8 @@ final class MarketingApiTest extends IntegrationTestCase
         self::assertSame([100000, 150000], [$tee['price_paisa'], $tee['was_paisa']], 'On sale: the sale price, and the regular one');
         $product = (int) $this->db->fetchValue("SELECT id FROM products WHERE slug = 'zz-mkt-tee'");
         $edit = $this->send('GET', "/v1/admin/products/{$product}", null, $this->staff)->decoded()['data'];
+        // This product's rows were made without photo files: only the price is sent, not its colours.
+        unset($edit['colors']);
         $edit['sale_price_paisa'] = 150000;
         self::assertSame(['sale_price_paisa' => 'The sale price must be below the price.'], $this->send('PUT', "/v1/admin/products/{$product}", $edit, $this->staff)->decoded()['error']['fields']);
 

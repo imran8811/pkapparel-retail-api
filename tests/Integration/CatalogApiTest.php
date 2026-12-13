@@ -142,6 +142,139 @@ final class CatalogApiTest extends IntegrationTestCase
         self::assertSame(404, $this->send('GET', "/v1/products/{$product['slug']}")->status());
     }
 
+    public function testAProductIsSavedWithAllItsColoursPhotosAndStockAtOnce(): void
+    {
+        $black = $this->photo();
+        $blue = $this->photo();
+        $colors = [
+            ['name' => 'Black', 'hex' => '#111111', 'images' => [['path' => $black, 'alt' => 'Black front']], 'pieces' => ['30' => 5, '32' => '3', '34' => '']],
+            ['name' => 'Mid blue', 'hex' => '#4A6FA5', 'images' => [['path' => $blue, 'alt' => 'Mid blue front']], 'pieces' => ['30' => 2]],
+            ['name' => 'Grey', 'is_active' => false, 'images' => []],
+        ];
+
+        // Every problem is reported at once, per colour, and nothing is saved.
+        $invalid = $colors;
+        $invalid[1]['name'] = 'black';
+        $invalid[0]['pieces'] = ['30' => 'five', '32' => 100001];
+        $invalid[0]['images'][0]['alt'] = '';
+        $refused = $this->send('POST', '/v1/admin/products', ['colors' => $invalid, 'price_paisa' => 0] + $this->productBody('Zz test one page jeans', ['30', '32', '34']));
+        self::assertSame(422, $refused->status());
+        $fields = $refused->decoded()['error']['fields'];
+        self::assertSame('Another colour has this name.', $fields['colors.1.name']);
+        self::assertSame('Enter a whole number of pieces.', $fields['colors.0.pieces.30']);
+        self::assertSame('Enter a number from 0 to 100,000.', $fields['colors.0.pieces.32']);
+        self::assertArrayHasKey('colors.0.images.0.alt', $fields);
+        self::assertArrayHasKey('price_paisa', $fields, 'with the product\'s own problems');
+        $unknownSize = $colors;
+        $unknownSize[0]['pieces'] = ['40' => 1];
+        $refused = $this->send('POST', '/v1/admin/products', ['colors' => $unknownSize] + $this->productBody('Zz test one page jeans', ['30', '32', '34']));
+        self::assertSame('This product has no size 40.', $refused->decoded()['error']['fields']['colors.0.pieces.40'] ?? null);
+
+        // In the shop at once needs a shown colour with a photo: otherwise nothing is created.
+        $hiddenOnly = $this->send('POST', '/v1/admin/products', ['status' => 'active', 'colors' => [$colors[2]]] + $this->productBody('Zz test one page jeans', ['30', '32', '34']));
+        self::assertSame(422, $hiddenOnly->status());
+        self::assertArrayHasKey('status', $hiddenOnly->decoded()['error']['fields']);
+        self::assertSame(0, (int) $this->db->fetchValue("SELECT COUNT(*) FROM products WHERE slug LIKE 'zz-test-one-page%'"));
+
+        $created = $this->send('POST', '/v1/admin/products', ['status' => 'active', 'colors' => $colors, 'stock_note' => 'First delivery'] + $this->productBody('Zz test one page jeans', ['30', '32', '34']));
+        self::assertSame(201, $created->status(), $created->body());
+        $product = $created->decoded()['data'];
+        self::assertSame('active', $product['status']);
+        self::assertSame(['Black', 'Mid blue', 'Grey'], array_column($product['colors'], 'name'), 'In the order sent');
+        self::assertSame('#4a6fa5', $product['colors'][1]['hex']);
+        self::assertFalse($product['colors'][2]['is_active']);
+        self::assertSame([['size' => '30', 'stock' => 5], ['size' => '32', 'stock' => 3], ['size' => '34', 'stock' => 0]], $product['colors'][0]['stock']);
+        self::assertSame(10, $product['stock']);
+        self::assertNotNull($this->publicCard($product['slug']), 'In the shop');
+        $history = $this->send('GET', "/v1/admin/products/{$product['id']}/stock-movements")->decoded()['data'];
+        self::assertCount(3, $history);
+        self::assertSame(['received'], array_values(array_unique(array_column($history, 'reason'))), 'A new product\'s stock is received');
+        self::assertSame('First delivery', $history[0]['note']);
+
+        // Editing: the list sent is the whole list. Black is renamed, Grey (no stock) removed, Ice blue added first.
+        [$blackColor, $blueColor] = $product['colors'];
+        $edit = fn (array $changes): array => $changes + $this->productBody('Zz test one page jeans', ['30', '32', '34'], 'active');
+        $next = [
+            ['name' => 'Ice blue', 'images' => [['path' => $this->photo(), 'alt' => 'Ice blue front']], 'pieces' => ['32' => 4]],
+            ['id' => $blackColor['id'], 'name' => 'Jet black', 'hex' => '#111111', 'images' => $blackColor['images'], 'pieces' => ['30' => 4]],
+            ['id' => $blueColor['id'], 'name' => 'Mid blue', 'images' => $blueColor['images'], 'pieces' => ['30' => 3]],
+        ];
+
+        // Taking out more than there is: nothing is saved, not even the other changes.
+        $tooMany = $this->send('PUT', "/v1/admin/products/{$product['id']}", $edit(['colors' => $next, 'stock_reason' => 'damaged']));
+        self::assertSame(422, $tooMany->status());
+        self::assertSame('Only 2 in stock.', $tooMany->decoded()['error']['fields']['colors.2.pieces.30']);
+        self::assertSame('Only 0 in stock.', $tooMany->decoded()['error']['fields']['colors.0.pieces.32'], 'A new colour has no stock to take out');
+        self::assertSame('Black', $this->db->fetchValue('SELECT name FROM product_colors WHERE id = ?', [$blackColor['id']]));
+        self::assertSame(3, (int) $this->db->fetchValue('SELECT COUNT(*) FROM product_colors WHERE product_id = ?', [$product['id']]));
+
+        $counted = $this->send('PUT', "/v1/admin/products/{$product['id']}", $edit(['colors' => $next, 'stock_reason' => 'counted', 'stock_note' => 'Shelf count']));
+        self::assertSame(200, $counted->status(), $counted->body());
+        $after = $counted->decoded()['data'];
+        self::assertSame(['Ice blue', 'Jet black', 'Mid blue'], array_column($after['colors'], 'name'));
+        self::assertSame('jet-black', $after['colors'][1]['slug'], 'A renamed colour gets a new address');
+        self::assertSame([4, 3, 0], array_column($after['colors'][1]['stock'], 'stock'), 'Counted: 30 set to 4, the other sizes as they were');
+        self::assertSame([3, 0, 0], array_column($after['colors'][2]['stock'], 'stock'));
+        self::assertSame([0, 4, 0], array_column($after['colors'][0]['stock'], 'stock'));
+        self::assertSame(0, (int) $this->db->fetchValue("SELECT COUNT(*) FROM product_colors WHERE product_id = ? AND name = 'Grey'", [$product['id']]), 'Grey was removed');
+        $latest = $this->send('GET', "/v1/admin/products/{$product['id']}/stock-movements")->decoded()['data'];
+        self::assertSame([['counted', 'Shelf count']], array_values(array_unique(array_map(static fn (array $m): array => [$m['reason'], $m['note']], array_slice($latest, 0, 3)), SORT_REGULAR)));
+        self::assertSame([1, -1, 4], array_column(array_slice($latest, 0, 3), 'change'), 'Mid blue 2 → 3, Jet black 5 → 4, Ice blue 0 → 4 (newest first)');
+
+        // A colour with stock cannot be left out: it is hidden instead.
+        $withoutBlack = $this->send('PUT', "/v1/admin/products/{$product['id']}", $edit(['colors' => [$next[0], $next[2]]]));
+        self::assertSame(422, $withoutBlack->status());
+        self::assertStringContainsString('Jet black has 7 pieces in stock', $withoutBlack->decoded()['error']['fields']['colors']);
+
+        // Leaving out `colors` keeps them. Sending back the product as it was read changes nothing: each colour's
+        // `stock` is not `pieces`.
+        $plain = $this->send('PUT', "/v1/admin/products/{$product['id']}", $edit([]));
+        self::assertSame(200, $plain->status(), $plain->body());
+        self::assertCount(3, $plain->decoded()['data']['colors']);
+        $echo = $this->send('PUT', "/v1/admin/products/{$product['id']}", $plain->decoded()['data']);
+        self::assertSame(200, $echo->status(), $echo->body());
+        self::assertSame(14, $echo->decoded()['data']['stock'], 'Ice blue 4, Jet black 7, Mid blue 3, as before');
+
+        $archivedAtOnce = $this->send('POST', '/v1/admin/products', $this->productBody('Zz test one page jeans', ['30'], 'archived'));
+        self::assertSame(422, $archivedAtOnce->status(), 'A new product is a draft or in the shop');
+    }
+
+    public function testBoysUseLengthSizes(): void
+    {
+        $catalog = $this->send('GET', '/v1/admin/catalog')->decoded()['data'];
+        $length = array_values(array_filter($catalog['size_systems'], static fn (array $s): bool => $s['key'] === 'length'))[0];
+        self::assertSame(['14', '16', '18', '20', '22', '24', '26', '28', '30', '32', '34', '36', '38'], $length['sizes']);
+        $boys = $this->department('boys', $catalog['departments']);
+        self::assertSame('length', $boys['size_system'], 'Migration 0009 adds Boys with length sizes');
+        self::assertNull($this->department('men', $catalog['departments'])['size_system']);
+
+        $forBoys = fn (array $sizes, ?string $system = null, string $category = 'jeans-pants'): array => array_filter(
+            ['department_id' => $boys['id'], 'size_system' => $system] + $this->productBody('Zz test boys jeans', $sizes, null, $category),
+            static fn (mixed $value): bool => $value !== null,
+        );
+        $jeans = $this->send('POST', '/v1/admin/products', $forBoys(['16', '14', '38']));
+        self::assertSame(201, $jeans->status(), $jeans->body());
+        self::assertSame('length', $jeans->decoded()['data']['size_system'], 'Boys\' products use length sizes by default');
+        self::assertSame(['14', '16', '38'], $jeans->decoded()['data']['sizes'], 'in size order');
+        self::assertSame(422, $this->send('POST', '/v1/admin/products', $forBoys(['15']))->status(), 'Only even lengths');
+        self::assertSame(201, $this->send('POST', '/v1/admin/products', $forBoys(['28'], 'waist'))->status(), 'A boys\' product can still use its category\'s sizes');
+        $menLength = $this->send('POST', '/v1/admin/products', ['size_system' => 'length'] + $this->productBody('Zz test men length', ['30']));
+        self::assertSame(422, $menLength->status(), 'Other departments have no length sizes');
+        self::assertArrayHasKey('size_system', $menLength->decoded()['error']['fields']);
+
+        // Boys' length sizes don't depend on the category's kind, so they don't stop it changing.
+        $category = $this->send('POST', '/v1/admin/categories', ['name' => 'Zz test boys tees', 'kind' => 't-shirt'])->decoded()['data'];
+        self::assertSame(201, $this->send('POST', '/v1/admin/products', $forBoys(['20'], null, $category['slug']))->status());
+        self::assertSame(200, $this->send('PUT', "/v1/admin/categories/{$category['id']}", ['name' => 'Zz test boys tees', 'kind' => 'hoodie'])->status());
+
+        // The department keeps its sizes when they are not sent, and cannot drop them while products rely on them.
+        $renamed = $this->send('PUT', "/v1/admin/departments/{$boys['id']}", ['name' => 'Boys', 'possessive' => "Boys'"]);
+        self::assertSame('length', $renamed->decoded()['data']['size_system']);
+        $dropped = $this->send('PUT', "/v1/admin/departments/{$boys['id']}", ['name' => 'Boys', 'size_system' => null]);
+        self::assertSame(422, $dropped->status());
+        self::assertStringContainsString('use length sizes', $dropped->decoded()['error']['fields']['size_system']);
+    }
+
     public function testSectionsSearchAndRelatedProducts(): void
     {
         $first = $this->createProduct('Zz test straight jeans', ['30', '32']);
@@ -256,8 +389,8 @@ final class CatalogApiTest extends IntegrationTestCase
         ], static fn (mixed $value): bool => $value !== null);
     }
 
-    /** @return array<string, mixed> */
-    private function addColor(int $productId, string $name): array
+    /** @return string an uploaded product photo's path */
+    private function photo(): string
     {
         $image = imagecreatetruecolor(40, 60);
         imagefill($image, 0, 0, imagecolorallocate($image, 70, 110, 170));
@@ -269,6 +402,13 @@ final class CatalogApiTest extends IntegrationTestCase
         $path = $upload->decoded()['data']['path'];
         $this->uploads[] = $path;
 
+        return $path;
+    }
+
+    /** @return array<string, mixed> */
+    private function addColor(int $productId, string $name): array
+    {
+        $path = $this->photo();
         $response = $this->send('POST', "/v1/admin/products/{$productId}/colors", ['name' => $name, 'hex' => '#4A6FA5', 'images' => [['path' => $path, 'alt' => "{$name} front"]]]);
         self::assertSame(201, $response->status(), $response->body());
         self::assertSame('#4a6fa5', $response->decoded()['data']['hex']);

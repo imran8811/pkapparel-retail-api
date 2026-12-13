@@ -37,26 +37,59 @@ final class Stock
     public function update(int $colorId, string $reason, array $quantities, ?string $note, ?int $staffId): int
     {
         return $this->db->transaction(function () use ($colorId, $reason, $quantities, $note, $staffId): int {
+            $changed = $this->apply($colorId, $reason, $quantities, $note, $staffId);
+            if ($changed === 0) {
+                throw new ValidationException(['quantities' => $reason === 'counted'
+                    ? 'These counts are the same as the stock: nothing to change.'
+                    : 'Enter the pieces of at least one size.']);
+            }
+
+            return $changed;
+        });
+    }
+
+    /**
+     * Like update(), but a change that changes nothing (e.g. counts equal to the stock) is no error: used when a
+     * product is saved with the stock of all its colours (App\Services\ProductVariations).
+     *
+     * @param array<string, int> $quantities size => pieces
+     * @return int how many sizes changed
+     * @throws ValidationException when a size is unknown or more pieces would be taken out than are in stock
+     */
+    public function apply(int $colorId, string $reason, array $quantities, ?string $note, ?int $staffId): int
+    {
+        return $this->db->transaction(function () use ($colorId, $reason, $quantities, $note, $staffId): int {
             $variants = [];
             foreach ($this->db->fetchAll('SELECT id, size, stock FROM variants WHERE color_id = ? FOR UPDATE', [$colorId]) as $row) {
                 $variants[(string) $row['size']] = ['id' => (int) $row['id'], 'stock' => (int) $row['stock']];
             }
 
-            $changed = 0;
+            // Every size is checked before anything is written, so all problems are reported together.
+            $changes = [];
+            $errors = [];
             foreach ($quantities as $size => $pieces) {
                 $size = (string) $size;
-                $variant = $variants[$size] ?? throw new ValidationException(["quantities.{$size}" => "This product has no size {$size}."]);
+                $variant = $variants[$size] ?? null;
+                if ($variant === null) {
+                    $errors["quantities.{$size}"] = "This product has no size {$size}.";
+                    continue;
+                }
                 $change = match ($reason) {
                     'received' => $pieces,
                     'damaged' => -$pieces,
                     'counted' => $pieces - $variant['stock'],
                 };
                 if ($variant['stock'] + $change < 0) {
-                    throw new ValidationException(["quantities.{$size}" => sprintf('Only %d in stock.', $variant['stock'])]);
+                    $errors["quantities.{$size}"] = sprintf('Only %d in stock.', $variant['stock']);
+                } elseif ($change !== 0) {
+                    $changes[] = [$variant, $change];
                 }
-                if ($change === 0) {
-                    continue;
-                }
+            }
+            if ($errors !== []) {
+                throw new ValidationException($errors);
+            }
+
+            foreach ($changes as [$variant, $change]) {
                 $after = $variant['stock'] + $change;
                 $this->db->execute('UPDATE variants SET stock = ? WHERE id = ?', [$after, $variant['id']]);
                 $this->db->insert('stock_movements', [
@@ -67,16 +100,9 @@ final class Stock
                     'note' => $note,
                     'staff_id' => $staffId,
                 ]);
-                $changed++;
             }
 
-            if ($changed === 0) {
-                throw new ValidationException(['quantities' => $reason === 'counted'
-                    ? 'These counts are the same as the stock: nothing to change.'
-                    : 'Enter the pieces of at least one size.']);
-            }
-
-            return $changed;
+            return count($changes);
         });
     }
 
