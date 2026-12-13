@@ -39,10 +39,9 @@ final class ProductTypes
     /** Specs stored in their own column of `products`; the others go in `products.attributes`. */
     public const COLUMNS = ['fit', 'fabric', 'composition', 'fabric_weight', 'stretch', 'wash', 'closure'];
 
-    /** Default label and maximum length of every spec. Stretch is a fixed choice: "stretch" or "non-stretch". */
+    /** Default label and maximum length of every spec. */
     private const FIELDS = [
         'fit' => ['Fit', 60],
-        'rise' => ['Rise', 60],
         'length' => ['Length', 60],
         'neckline' => ['Neckline', 60],
         'sleeve' => ['Sleeve', 60],
@@ -59,11 +58,19 @@ final class ProductTypes
         'wash' => ['Wash', 120],
     ];
 
+    /**
+     * Specs that are a fixed choice instead of text, with their values as stored. The website names them: Stretch or
+     * Rigid (no stretch); Light, Medium or Heavy, which customers see with the season they suit (owner decision
+     * 2026-12-13): Light (Summer), Medium (Summer + Winter), Heavy (Winter).
+     */
+    public const CHOICES = [
+        'stretch' => ['stretch', 'non-stretch'],
+        'fabric_weight' => ['light', 'medium', 'heavy'],
+    ];
+
     private const DENIM = ['Rigid denim', 'Stretch denim', 'Comfort stretch denim', 'Selvedge denim'];
 
     private const DENIM_COMPOSITION = ['100% cotton', '99% cotton, 1% spandex', '98% cotton, 2% spandex', '92% cotton, 6% polyester, 2% spandex'];
-
-    private const DENIM_WEIGHT = ['10 oz', '11 oz', '12 oz', '13.5 oz', '14 oz'];
 
     private const DENIM_WASH = ['Rinse wash', 'Stone wash', 'Enzyme wash', 'Enzyme and stone wash', 'Acid wash', 'Bleach wash', 'Raw (unwashed)'];
 
@@ -75,13 +82,10 @@ final class ProductTypes
 
     private const KNIT_FINISH = ['Silicone softener', 'Enzyme washed', 'Garment dyed', 'Pigment dyed', 'Acid wash'];
 
-    private const INSEAM = ['30 in', '32 in', '34 in', 'Ankle length'];
-
-    private const RISE = ['Low rise', 'Mid rise', 'High rise'];
-
     /**
      * Each kind: label, its size systems (the first is the usual one) and its specs in display order.
-     * A spec maps to its suggested values, or to ['label' => …, 'suggestions' => …] when the kind names it differently ("Finish", "Inseam").
+     * A spec maps to its suggested values, or to ['label' => …, 'suggestions' => …] when the kind names it differently ("Finish").
+     * Rise and inseam are not asked for (owner decision 2026-12-13).
      *
      * @var array<string, array{label: string, sizes: list<string>, specs: array<string, mixed>}>
      */
@@ -91,11 +95,9 @@ final class ProductTypes
             'sizes' => ['waist', 'other'],
             'specs' => [
                 'fit' => ['Skinny', 'Slim', 'Straight', 'Regular', 'Relaxed', 'Tapered', 'Bootcut', 'Flare', 'Wide leg', 'Baggy', 'Mom', 'Boyfriend'],
-                'rise' => self::RISE,
-                'length' => ['label' => 'Inseam', 'suggestions' => self::INSEAM],
                 'fabric' => self::DENIM,
                 'composition' => self::DENIM_COMPOSITION,
-                'fabric_weight' => self::DENIM_WEIGHT,
+                'fabric_weight' => [],
                 'stretch' => [],
                 'wash' => self::DENIM_WASH,
                 'closure' => ['Zip fly', 'Button fly', 'Elastic waist'],
@@ -110,7 +112,7 @@ final class ProductTypes
                 'lining' => ['Unlined', 'Sherpa lined', 'Quilted lining', 'Cotton lining'],
                 'fabric' => self::DENIM,
                 'composition' => self::DENIM_COMPOSITION,
-                'fabric_weight' => self::DENIM_WEIGHT,
+                'fabric_weight' => [],
                 'stretch' => [],
                 'wash' => self::DENIM_WASH,
             ],
@@ -120,11 +122,9 @@ final class ProductTypes
             'sizes' => ['waist', 'letter', 'other'],
             'specs' => [
                 'fit' => ['Slim', 'Regular', 'Relaxed', 'Baggy'],
-                'rise' => self::RISE,
-                'length' => ['label' => 'Inseam', 'suggestions' => ['5 in', '7 in', '9 in', 'Bermuda (11 in)']],
                 'fabric' => self::DENIM,
                 'composition' => self::DENIM_COMPOSITION,
-                'fabric_weight' => self::DENIM_WEIGHT,
+                'fabric_weight' => [],
                 'stretch' => [],
                 'wash' => self::DENIM_WASH,
                 'closure' => ['Zip fly', 'Button fly', 'Elastic waist', 'Drawstring'],
@@ -135,12 +135,10 @@ final class ProductTypes
             'sizes' => ['waist', 'other'],
             'specs' => [
                 'fit' => ['Regular', 'Relaxed', 'Tapered', 'Baggy'],
-                'rise' => self::RISE,
-                'length' => ['label' => 'Inseam', 'suggestions' => self::INSEAM],
                 'pockets' => ['6 pockets', '8 pockets'],
                 'fabric' => ['Cotton twill', 'Stretch cotton twill', 'Ripstop', 'Canvas'],
                 'composition' => self::TWILL_COMPOSITION,
-                'fabric_weight' => ['280 GSM', '300 GSM', '320 GSM', '340 GSM'],
+                'fabric_weight' => [],
                 'stretch' => [],
                 'wash' => ['label' => 'Finish', 'suggestions' => self::TWILL_FINISH],
                 'closure' => ['Zip fly', 'Button fly', 'Elastic waist with drawcord'],
@@ -151,11 +149,9 @@ final class ProductTypes
             'sizes' => ['waist', 'other'],
             'specs' => [
                 'fit' => ['Slim', 'Regular', 'Tapered', 'Relaxed'],
-                'rise' => self::RISE,
-                'length' => ['label' => 'Inseam', 'suggestions' => self::INSEAM],
                 'fabric' => ['Cotton twill', 'Stretch cotton twill'],
                 'composition' => self::TWILL_COMPOSITION,
-                'fabric_weight' => ['280 GSM', '300 GSM', '320 GSM'],
+                'fabric_weight' => [],
                 'stretch' => [],
                 'wash' => ['label' => 'Finish', 'suggestions' => self::TWILL_FINISH],
                 'closure' => ['Zip fly', 'Button fly'],
@@ -166,11 +162,10 @@ final class ProductTypes
             'sizes' => ['waist', 'letter', 'other'],
             'specs' => [
                 'fit' => ['A-line', 'Straight', 'Pencil', 'A-line maxi'],
-                'rise' => self::RISE,
                 'length' => ['Mini', 'Knee length', 'Midi', 'Maxi'],
                 'fabric' => self::DENIM,
                 'composition' => self::DENIM_COMPOSITION,
-                'fabric_weight' => self::DENIM_WEIGHT,
+                'fabric_weight' => [],
                 'stretch' => [],
                 'wash' => self::DENIM_WASH,
                 'closure' => ['Zip front', 'Button front', 'Side zip', 'Elastic waist'],
@@ -185,7 +180,7 @@ final class ProductTypes
                 'sleeve' => ['Short sleeve', 'Long sleeve', 'Sleeveless', 'Drop shoulder', 'Raglan sleeve'],
                 'fabric' => ['Single jersey', 'Slub jersey', 'Heavyweight jersey', 'Interlock', 'Rib knit'],
                 'composition' => self::KNIT_COMPOSITION,
-                'fabric_weight' => ['160 GSM', '180 GSM', '200 GSM', '220 GSM', '240 GSM'],
+                'fabric_weight' => [],
                 'wash' => ['label' => 'Finish', 'suggestions' => self::KNIT_FINISH],
             ],
         ],
@@ -199,7 +194,7 @@ final class ProductTypes
                 'pockets' => ['Kangaroo pocket', 'Side pockets', 'Zip pockets', 'No pockets'],
                 'fabric' => ['Fleece', 'Brushed fleece', 'French terry', 'Loopback terry'],
                 'composition' => self::KNIT_COMPOSITION,
-                'fabric_weight' => ['280 GSM', '320 GSM', '360 GSM', '400 GSM', '450 GSM'],
+                'fabric_weight' => [],
                 'wash' => ['label' => 'Finish', 'suggestions' => self::KNIT_FINISH],
             ],
         ],
@@ -213,7 +208,7 @@ final class ProductTypes
                 'sleeve' => ['Short sleeve, rib cuffs', 'Short sleeve, hemmed', 'Long sleeve'],
                 'fabric' => ['Pique', 'Single jersey', 'Interlock', 'Performance mesh'],
                 'composition' => self::KNIT_COMPOSITION,
-                'fabric_weight' => ['180 GSM', '200 GSM', '220 GSM', '240 GSM'],
+                'fabric_weight' => [],
                 'wash' => ['label' => 'Finish', 'suggestions' => self::KNIT_FINISH],
             ],
         ],

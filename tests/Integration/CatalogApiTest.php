@@ -82,6 +82,7 @@ final class CatalogApiTest extends IntegrationTestCase
         self::assertSame(['size' => '34', 'in_stock' => false], $page['colors'][0]['sizes'][2]);
         self::assertSame('Fit', $page['specs'][0]['label']);
         self::assertSame('Slim', $page['specs'][0]['value']);
+        self::assertSame(['Fit'], array_column($page['specs'], 'label'), 'The rise sent is not a detail any more (owner, 2026-12-13)');
         self::assertArrayNotHasKey('stock', $page['colors'][0], 'The shop never shows how many pieces are left');
 
         // Counting sets the stock; damaged pieces cannot be more than the stock.
@@ -244,6 +245,8 @@ final class CatalogApiTest extends IntegrationTestCase
         $catalog = $this->send('GET', '/v1/admin/catalog')->decoded()['data'];
         $length = array_values(array_filter($catalog['size_systems'], static fn (array $s): bool => $s['key'] === 'length'))[0];
         self::assertSame(['14', '16', '18', '20', '22', '24', '26', '28', '30', '32', '34', '36', '38'], $length['sizes']);
+        $jeansKind = array_values(array_filter($catalog['types'], static fn (array $type): bool => $type['slug'] === 'jeans-pant'))[0];
+        self::assertSame(['fit', 'fabric', 'composition', 'fabric_weight', 'stretch', 'wash', 'closure'], array_column($jeansKind['specs'], 'key'), 'No rise or inseam');
         $boys = $this->department('boys', $catalog['departments']);
         self::assertSame('length', $boys['size_system'], 'Migration 0009 adds Boys with length sizes');
         self::assertNull($this->department('men', $catalog['departments'])['size_system']);
@@ -273,6 +276,18 @@ final class CatalogApiTest extends IntegrationTestCase
         $dropped = $this->send('PUT', "/v1/admin/departments/{$boys['id']}", ['name' => 'Boys', 'size_system' => null]);
         self::assertSame(422, $dropped->status());
         self::assertStringContainsString('use length sizes', $dropped->decoded()['error']['fields']['size_system']);
+    }
+
+    public function testFabricWeightIsAChoice(): void
+    {
+        $typed = $this->send('POST', '/v1/admin/products', ['specs' => ['fabric_weight' => '12 oz']] + $this->productBody('Zz test weight jeans', ['30']));
+        self::assertSame(422, $typed->status());
+        self::assertSame('Choose light, medium or heavy.', $typed->decoded()['error']['fields']['specs.fabric_weight']);
+
+        $chosen = $this->send('POST', '/v1/admin/products', ['specs' => ['fit' => 'Slim', 'fabric_weight' => 'Heavy']] + $this->productBody('Zz test weight jeans', ['30']));
+        self::assertSame(201, $chosen->status(), $chosen->body());
+        self::assertSame('heavy', $chosen->decoded()['data']['specs']['fabric_weight'], 'Stored as the choice\'s value, whatever its letter case');
+        self::assertSame("Choose stretch or non-stretch.", $this->send('POST', '/v1/admin/products', ['specs' => ['stretch' => 'some']] + $this->productBody('Zz test weight jeans', ['30']))->decoded()['error']['fields']['specs.stretch']);
     }
 
     public function testSectionsSearchAndRelatedProducts(): void

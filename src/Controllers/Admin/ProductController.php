@@ -324,8 +324,14 @@ final class ProductController extends AdminController
             if ($value !== null && mb_strlen($value) > $field['max']) {
                 throw new ValidationException(["specs.{$field['key']}" => "Use at most {$field['max']} characters."]);
             }
-            if ($field['key'] === 'stretch' && $value !== null && !in_array($value, ['stretch', 'non-stretch'], true)) {
-                throw new ValidationException(['specs.stretch' => 'Choose stretch or non-stretch.']);
+            // Stretch and fabric weight are a choice: "Choose stretch or non-stretch.", "Choose light, medium or heavy."
+            $choices = ProductTypes::CHOICES[$field['key']] ?? null;
+            if ($choices !== null && $value !== null) {
+                $value = mb_strtolower($value);
+                if (!in_array($value, $choices, true)) {
+                    $last = array_pop($choices);
+                    throw new ValidationException(["specs.{$field['key']}" => sprintf('Choose %s or %s.', implode(', ', $choices), $last)]);
+                }
             }
             if (in_array($field['key'], ProductTypes::COLUMNS, true)) {
                 $data[$field['key']] = $value;

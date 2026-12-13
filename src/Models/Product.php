@@ -16,7 +16,7 @@ final class Product
     /** draft: being prepared · active: in the shop · archived: no longer sold. */
     public const STATUSES = ['draft', 'active', 'archived'];
 
-    /** Columns the admin may write. Specs beyond the shared columns (rise, neckline…) are kept in `attributes`. */
+    /** Columns the admin may write. Specs beyond the shared columns (neckline, sleeve…) are kept in `attributes`. */
     public const FILLABLE = [
         'slug', 'name', 'style_no', 'department_id', 'category_id', 'fit', 'fabric', 'composition', 'fabric_weight', 'stretch',
         'wash', 'closure', 'attributes', 'description', 'size_system', 'sizes', 'size_chart_id', 'price_paisa', 'sale_price_paisa', 'status',
